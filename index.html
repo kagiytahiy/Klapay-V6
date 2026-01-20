@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>新竹縣尖石國小 - Klapay sinngusan pqbaqan (線上版)</title>
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    body { touch-action: pan-y; -webkit-tap-highlight-color: transparent; font-family: system-ui, -apple-system, sans-serif; overscroll-behavior-y: none; }
+    .pattern-zigzag { background-color: #fca5a5; background-image: linear-gradient(135deg, #b91c1c 25%, transparent 25%), linear-gradient(225deg, #b91c1c 25%, transparent 25%), linear-gradient(45deg, #b91c1c 25%, transparent 25%), linear-gradient(315deg, #b91c1c 25%, transparent 25%); background-position: 10px 0, 10px 0, 0 0, 0 0; background-size: 20px 20px; background-repeat: repeat; opacity: 0.8; }
+    .perspective-1000 { perspective: 1000px; }
+    .rotate-y-180 { transform: rotateY(180deg); }
+    .preserve-3d { transform-style: preserve-3d; }
+    .backface-hidden { backface-visibility: hidden; }
+    @keyframes bounce { 0%, 100% { transform: translateY(-10%); animation-timing-function: cubic-bezier(0.8, 0, 1, 1); } 50% { transform: translateY(0); animation-timing-function: cubic-bezier(0, 0, 0.2, 1); } }
+    .animate-bounce { animation: bounce 1s infinite; }
+    @keyframes pulse-red { 0%, 100% { background-color: rgba(239, 68, 68, 0.1); } 50% { background-color: rgba(239, 68, 68, 0.3); } }
+    .animate-pulse-red { animation: pulse-red 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+  </style>
+
+  <!-- Firebase 設定與初始化模組 -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import { getFirestore, collection, addDoc, onSnapshot, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    // ==============================================================================
+    // 【教師設定區】
+    // 步驟：請將 Firebase 後台複製的 "const firebaseConfig = { ... };" 整段貼在下方
+    // 如果您貼上了，這個網頁就會自動連線，不用在 iPad 上手動輸入。
+    // ==============================================================================
+    
+    // ↓↓↓↓↓ 請將您的設定碼貼在下方取代 null ↓↓↓↓↓
+    const firebaseConfig = {
+  apiKey: "AIzaSyChh-gYMO2Tv5FAHFpWqN3wPoyz-GeQJ3A",
+  authDomain: "atayalgame.firebaseapp.com",
+  projectId: "atayalgame",
+  storageBucket: "atayalgame.firebasestorage.app",
+  messagingSenderId: "651180324812",
+  appId: "1:651180324812:web:3283818b80da3655644f69"
+}; 
+    // ↑↑↑↑↑ 貼上後會像這樣： const firebaseConfig = { apiKey: "AIza...", ... }; ↑↑↑↑↑
+
+    // ==============================================================================
+
+    // 智能解析 Firebase Config
+    // 老師直接複製 const firebaseConfig = { ... } 也能吃
+    const parseConfig = (input) => {
+        try {
+            // 1. 嘗試直接 JSON parse
+            return JSON.parse(input);
+        } catch (e) {
+            try {
+                // 2. 嘗試當作 JS 物件解析 (處理沒有引號的 key 或 const 宣告)
+                // 移除 const firebaseConfig = ... 的部分，只留 { ... }
+                let cleaned = input.trim();
+                const firstBrace = cleaned.indexOf('{');
+                const lastBrace = cleaned.lastIndexOf('}');
+                if (firstBrace !== -1 && lastBrace !== -1) {
+                    cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+                }
+                // 使用 Function 建構式來解析 JS 物件字串 (比 eval 安全一點點，但在這裡主要為了方便)
+                return new Function("return " + cleaned)();
+            } catch (e2) {
+                console.error("Config parsing failed", e2);
+                return null;
+            }
+        }
+    };
+
+    const getFirebaseConfig = () => {
+        // 0. 優先使用程式碼中寫死的設定 (教師直接貼入)
+        if (firebaseConfig && typeof firebaseConfig === 'object') {
+            return firebaseConfig;
+        }
+
+        // 1. 使用 LocalStorage (老師手動在網頁輸入的)
+        const localConfig = localStorage.getItem('atayal_game_firebase_config');
+        if (localConfig) return parseConfig(localConfig);
+        if (typeof __firebase_config !== 'undefined') return parseConfig(__firebase_config);
+        return null;
+    };
+
+    let app, auth, db;
+    let appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+    const initFirebase = async (config) => {
+        if (!config) return false;
+        try {
+            // 避免重複 init
+            if (!app) {
+                app = initializeApp(config);
+                auth = getAuth(app);
+                db = getFirestore(app);
+            }
+            
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                await signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+                await signInAnonymously(auth);
+            }
+            return true;
+        } catch (e) {
+            console.error("Firebase init failed:", e);
+            return false;
+        }
+    };
+
+    const config = getFirebaseConfig();
+    if (config) { initFirebase(config); }
+
+    window.FirebaseService = {
+      reInit: async (rawInput) => {
+          const newConfig = parseConfig(rawInput);
+          if (!newConfig) return "設定格式錯誤，請確認複製了完整的內容 (包含 { })。";
+          
+          try {
+              localStorage.setItem('atayal_game_firebase_config', rawInput); // 存原始輸入方便下次修改
+              // 重新整理頁面以套用新設定 (Firebase SDK 不容易熱重載)
+              return "SETUP_OK";
+          } catch(e) {
+              return "儲存失敗：" + e.message;
+          }
+      },
+      checkConnection: () => !!auth?.currentUser,
+      saveScore: async (level, name, score, timeSpent) => {
+        if (!db || !auth?.currentUser) return;
+        try {
+          const colRef = collection(db, 'artifacts', appId, 'public', 'data', `scores_${level}`);
+          await addDoc(colRef, {
+            name,
+            score,
+            timeSpent,
+            timestamp: serverTimestamp(),
+            userId: auth.currentUser.uid
+          });
+        } catch (e) {
+          console.error("上傳成績失敗:", e);
+        }
+      },
+      subscribeRanking: (level, callback) => {
+        if (!db) return () => {};
+        const colRef = collection(db, 'artifacts', appId, 'public', 'data', `scores_${level}`);
+        const q = query(colRef);
+        return onSnapshot(q, (snapshot) => {
+          const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+          data.sort((a, b) => {
+            if (b.score !== a.score) return b.score - a.score;
+            return a.timeSpent - b.timeSpent;
+          });
+          callback(data.slice(0, 20));
+        }, (error) => {
+            console.error("讀取排行榜失敗:", error);
+        });
+      }
+    };
+  </script>
+</head>
+<body class="bg-stone-50 text-stone-800">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    const IconBase = ({ d, className }) => <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>{d}</svg>;
+    const Heart = (props) => <IconBase {...props} d={<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />} />;
+    const Users = (props) => <IconBase {...props} d={<><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>} />;
+    const HandHeart = (props) => <IconBase {...props} d={<><path d="M11 14h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 16" /><path d="m7 20 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.25 0 2.5.6 3.3 1.6l2.7 3.6" /><path d="m16 5 1.5 1.5c.9.9.9 2.5 0 3.5l-1.5 1.5-3.5-3.5 1.5-1.5c.9-.9 2.5-.9 3.5 0Z" /></>} />;
+    const BookOpen = (props) => <IconBase {...props} d={<><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></>} />;
+    const Sparkles = (props) => <IconBase {...props} d={<><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275-1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" /><path d="M5 3v4" /><path d="M9 3v4" /><path d="M3 9h4" /><path d="M3 5h4" /></>} />;
+    const Sword = (props) => <IconBase {...props} d={<><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5" /><line x1="13" y1="19" x2="19" y2="13" /><line x1="16" y1="16" x2="20" y2="20" /><line x1="19" y1="21" x2="21" y2="19" /></>} />;
+    const Gift = (props) => <IconBase {...props} d={<><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M12 8v13" /><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" /><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" /></>} />;
+    const Brain = (props) => <IconBase {...props} d={<path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" />} />;
+    const ScrollText = (props) => <IconBase {...props} d={<><path d="M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4" /><path d="M19 17V5a2 2 0 0 0-2-2H4" /><path d="M15 8h-5" /><path d="M15 12h-5" /></>} />;
+    const Star = (props) => <IconBase {...props} d={<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />} />;
+    const Award = (props) => <IconBase {...props} d={<><circle cx="12" cy="8" r="7" /><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" /></>} />;
+    const Shield = (props) => <IconBase {...props} d={<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />} />;
+    const TrophyReal = (props) => <IconBase {...props} d={<><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" /><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" /><path d="M4 22h16" /><path d="M10 14.66V17" /><path d="M14 14.66V17" /><rect x="6" y="2" width="12" height="13" rx="2" /></>} />;
+    const RotateCcw = (props) => <IconBase {...props} d={<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />} />;
+    const Home = (props) => <IconBase {...props} d={<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />} />;
+    const Timer = (props) => <IconBase {...props} d={<><line x1="10" y1="2" x2="14" y2="2" /><line x1="12" y1="14" x2="15" y2="11" /><circle cx="12" cy="14" r="8" /></>} />;
+    const CheckCircle = (props) => <IconBase {...props} d={<><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></>} />;
+    const XCircle = (props) => <IconBase {...props} d={<><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></>} />;
+    const User = (props) => <IconBase {...props} d={<><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>} />;
+    const Medal = (props) => <IconBase {...props} d={<><circle cx="12" cy="8" r="7" /><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" /></>} />;
+    const Globe = (props) => <IconBase {...props} d={<><circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /></>} />;
+    const Settings = (props) => <IconBase {...props} d={<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></>} />;
+
+    const VIRTUES = [
+      { id: 'v1', tayal: 'mssi inlungan', chinese: '尊重', icon: <Heart className="w-6 h-6 md:w-8 md:h-8" />, desc: '尊敬長輩，尊重他人' },
+      { id: 'v2', tayal: 'mkrroq inlungan', chinese: '謙虛', icon: <Users className="w-6 h-6 md:w-8 md:h-8" />, desc: '不驕傲，虛心受教' },
+      { id: 'v3', tayal: 'mrraw', chinese: '合作', icon: <Users className="w-6 h-6 md:w-8 md:h-8" />, desc: '互助合作，團結一心' },
+      { id: 'v4', tayal: 'mplaw', chinese: '分享', icon: <HandHeart className="w-6 h-6 md:w-8 md:h-8" />, desc: '樂於分享，不自私' },
+      { id: 'v5', tayal: 'msswayal', chinese: '包容', icon: <BookOpen className="w-6 h-6 md:w-8 md:h-8" />, desc: '寬大為懷，原諒別人' },
+      { id: 'v6', tayal: 'qnzyat', chinese: '勤勞', icon: <Sparkles className="w-6 h-6 md:w-8 md:h-8" />, desc: '努力工作，不懶惰' },
+      { id: 'v7', tayal: 'motux', chinese: '勇敢', icon: <Sword className="w-6 h-6 md:w-8 md:h-8" />, desc: '勇於面對困難' },
+      { id: 'v8', tayal: 'mkhway', chinese: '感恩', icon: <Gift className="w-6 h-6 md:w-8 md:h-8" />, desc: '不忘恩惠，懂得回饋' },
+      { id: 'v9', tayal: 'ssyukun lmnglung', chinese: '反省', icon: <Brain className="w-6 h-6 md:w-8 md:h-8" />, desc: '自我思考，檢討改進' },
+      { id: 'v10', tayal: 'baq gaga', chinese: '懂禮貌', icon: <ScrollText className="w-6 h-6 md:w-8 md:h-8" />, desc: '守規矩，有禮貌' },
+    ];
+
+    const SCENARIOS = [
+      { text: "看到部落的長輩拿著重物，主動上前幫忙並問好 (mluw sa pinkyalan)。", answerId: 'v1' },
+      { text: "雖然我很會打籃球，但我不會嘲笑打不好的同學，而是教他怎麼打 (ini' picagaw)。", answerId: 'v2' },
+      { text: "大掃除的時候，大家一起搬桌椅，很快就掃完了 (mrraw mtzyuwaw)。", answerId: 'v3' },
+      { text: "家裡種的水蜜桃收成了，帶一些去學校給同學吃 (mbbig ga utuw mqoyat)。", answerId: 'v4' },
+      { text: "同學不小心弄髒了我的課本，我原諒他，跟他說沒關係 (swalay misu)。", answerId: 'v5' },
+      { text: "每天早上很早起來練習織布或幫忙農務，不怕辛苦 (ini gailang)。", answerId: 'v6' },
+      { text: "在山上遇到蛇或困難地形時，保持冷靜並解決問題 (ini kngungu)。", answerId: 'v7' },
+      { text: "收到別人的幫忙或禮物，我會說 Mhuway su' 並且記在心裡 (ini zngi qu kinhuway)。", answerId: 'v8' },
+      { text: "今天跟同學吵架了，回家後我在想是不是自己口氣太不好 (inblayqun lmnglung)。", answerId: 'v9' },
+      { text: "經過長輩家門口會放慢腳步，看到人會主動打招呼。", answerId: 'v10' },
+    ];
+
+    const shuffleArray = (array) => {
+      const newArray = [...array];
+      for (let i = newArray.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
+      }
+      return newArray;
+    };
+
+    const formatTime = (seconds) => {
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      return `${mins}:${secs.toString().padStart(2, '0')}`;
+    };
+
+    const BackgroundPattern = () => (
+      <div className="fixed inset-0 z-0 opacity-10 pointer-events-none">
+        <div className="w-full h-full bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTAgMjAgMjAgMCA0MCAyMCAyMCA0MCBaIiBmaWxsPSJub25lIiBzdHJva2U9IiNEOTI4MjgiIHN0cm9rZS13aWR0aD0iMiIvPjxjaXJjbGUgY3g9IjIwIiBjeT0iMjAiIHI9IjQiIGZpbGw9IiMwMDAiLz48L3N2Zz4=')]"></div>
+      </div>
+    );
+
+    const FeedbackOverlay = ({ status, correctText }) => {
+      if (!status) return null;
+      return (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/20 backdrop-blur-[2px]">
+          <div className={`p-8 md:p-12 rounded-3xl shadow-2xl transform transition-all duration-200 ${status === 'correct' ? 'bg-green-500 text-white' : 'bg-red-500 text-white'}`}>
+            {status === 'correct' ? (
+              <div className="text-center">
+                <div className="text-6xl md:text-8xl mb-4 animate-bounce">⭕</div>
+                <div className="text-3xl md:text-5xl font-bold">Betunux!</div>
+                <p className="text-xl mt-2 opacity-90">答對了！</p>
+              </div>
+            ) : (
+              <div className="text-center">
+                <div className="text-6xl md:text-8xl mb-4 animate-pulse">❌</div>
+                <div className="text-3xl md:text-5xl font-bold">Swai!</div>
+                <p className="text-xl mt-2 opacity-90">再試一次</p>
+                {correctText && <div className="mt-4 p-4 bg-white/20 rounded-xl text-lg md:text-xl font-medium">{correctText}</div>}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
+    // --- 遊戲組件 ---
+    const LowLevelGame = ({ userName, onEnd, onBack }) => {
+      const [cards, setCards] = useState(() => {
+        const shuffledVirtues = shuffleArray(VIRTUES);
+        const selectedVirtues = shuffledVirtues.slice(0, 5);
+        const rawCards = selectedVirtues.flatMap(v => [
+          { id: `${v.id}-t`, content: v.tayal, type: 'tayal', matchId: v.id, virt: v },
+          { id: `${v.id}-c`, content: v.chinese, type: 'chinese', matchId: v.id, virt: v }
+        ]);
+        return shuffleArray(rawCards);
+      });
+      const [selectedCardIndex, setSelectedCardIndex] = useState(null);
+      const [matchedPairs, setMatchedPairs] = useState([]); 
+      const [feedback, setFeedback] = useState(null);
+      const [startTime] = useState(Date.now());
+      const [currentTime, setCurrentTime] = useState(Date.now());
+
+      useEffect(() => {
+        const timer = setInterval(() => setCurrentTime(Date.now()), 1000);
+        return () => clearInterval(timer);
+      }, []);
+
+      const elapsedTime = Math.floor((currentTime - startTime) / 1000);
+
+      const handleCardClick = (index) => {
+        if (matchedPairs.includes(cards[index].matchId)) return;
+        if (selectedCardIndex === null) {
+          setSelectedCardIndex(index);
+        } else if (selectedCardIndex === index) {
+          setSelectedCardIndex(null);
+        } else {
+          const card1 = cards[selectedCardIndex];
+          const card2 = cards[index];
+          if (card1.matchId === card2.matchId) {
+            setMatchedPairs(prev => {
+              const newPairs = [...prev, card1.matchId];
+              if (newPairs.length === cards.length / 2) {
+                setTimeout(() => onEnd({ type: 'low', score: 100, timeSpent: elapsedTime }), 1000);
+              }
+              return newPairs;
+            });
+            setFeedback('correct');
+            setSelectedCardIndex(null);
+            setTimeout(() => setFeedback(null), 800);
+          } else {
+            setFeedback('wrong');
+            setSelectedCardIndex(null);
+            setTimeout(() => setFeedback(null), 800);
+          }
+        }
+      };
+
+      return (
+        <div className="max-w-4xl mx-auto z-10 relative w-full px-2">
+          <FeedbackOverlay status={feedback} />
+          <div className="flex justify-between items-center mb-4 md:mb-6 bg-white p-4 rounded-2xl shadow-md border-b-4 border-yellow-500">
+            <button onClick={onBack} className="text-stone-500 hover:text-red-700 active:scale-95 transition-transform font-bold flex items-center gap-2 px-3 py-2 rounded-lg touch-manipulation">
+              <Home className="w-6 h-6"/> <span className="hidden md:inline">回首頁</span>
+            </button>
+            <div className="flex flex-col items-center">
+              <h2 className="text-xl md:text-3xl font-bold text-yellow-700">配對連連看</h2>
+              <div className="text-sm font-bold text-stone-600 mt-1">{userName} 加油!</div>
+            </div>
+            <div className="text-xl md:text-2xl font-bold flex items-center gap-2 text-red-600 bg-red-50 px-4 py-2 rounded-xl">
+              <Timer className="w-6 h-6" />
+              {formatTime(elapsedTime)}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 md:gap-5 pb-8">
+            {cards.map((card, index) => {
+              const isMatched = matchedPairs.includes(card.matchId);
+              const isSelected = selectedCardIndex === index;
+              if (isMatched) return <div key={index} className="aspect-[3/4]"></div>; 
+              return (
+                <button
+                  key={index}
+                  onClick={() => handleCardClick(index)}
+                  className={`aspect-[3/4] rounded-2xl shadow-lg transition-all duration-200 transform touch-manipulation active:scale-95 flex flex-col items-center justify-center p-2 text-center select-none border-4 ${isSelected ? 'bg-blue-100 border-blue-500 scale-105 ring-4 ring-blue-200 z-10' : 'bg-white border-stone-200 hover:border-yellow-400'}`}
+                >
+                  <div className="mb-2 text-stone-700">{card.type === 'tayal' ? card.virt.icon : '📝'}</div>
+                  <div className={`break-words w-full leading-tight font-bold ${card.type === 'tayal' ? 'text-xl text-red-800' : 'text-2xl text-stone-800'}`}>{card.content}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    };
+
+    const MidLevelGame = ({ userName, onEnd, onBack }) => {
+      const TIME_LIMIT = 300; 
+      const [questions] = useState(() => shuffleArray(VIRTUES));
+      const [currentIndex, setCurrentIndex] = useState(0);
+      const [userAnswers, setUserAnswers] = useState([]);
+      const [timeLeft, setTimeLeft] = useState(TIME_LIMIT);
+      const currentQ = questions[currentIndex];
+      const options = useMemo(() => {
+        if (!currentQ) return [];
+        const others = shuffleArray(VIRTUES.filter(v => v.id !== currentQ.id)).slice(0, 3);
+        return shuffleArray([currentQ, ...others]);
+      }, [currentQ]);
+
+      useEffect(() => {
+        const timer = setInterval(() => {
+          setTimeLeft(prev => {
+            if (prev <= 1) {
+              clearInterval(timer);
+              finishGame(userAnswers, true);
+              return 0;
+            }
+            return prev - 1;
+          });
+        }, 1000);
+        return () => clearInterval(timer);
+      }, []); 
+
+      const finishGame = (finalAnswers, isTimeout = false) => {
+        const finalScore = finalAnswers.filter(h => h.isCorrect).length * 10;
+        const timeSpent = TIME_LIMIT - (isTimeout ? 0 : timeLeft);
+        onEnd({ type: 'mid', score: finalScore, history: finalAnswers, timeSpent: timeSpent, isTimeout });
+      };
+
+      const handleAnswer = (selectedVirtue) => {
+        const isCorrect = selectedVirtue.id === currentQ.id;
+        const record = { question: currentQ, selected: selectedVirtue, isCorrect: isCorrect };
+        const newHistory = [...userAnswers, record];
+        setUserAnswers(newHistory);
+        if (currentIndex + 1 < questions.length) {
+          setCurrentIndex(p => p + 1);
+        } else {
+          finishGame(newHistory);
+        }
+      };
+
+      return (
+        <div className="max-w-3xl w-full z-10 relative flex flex-col px-4">
+          <div className="flex justify-between items-center mb-6">
+            <button onClick={onBack} className="text-stone-500 hover:text-red-700 active:scale-95 transition-transform font-bold flex items-center gap-2 px-4 py-2 bg-white/50 rounded-lg touch-manipulation"><Home className="w-6 h-6"/> 放棄</button>
+            <div className="flex flex-col items-center">
+              <div className="text-xl md:text-2xl font-bold bg-white px-6 py-2 rounded-full shadow-md">第 {currentIndex + 1} / {questions.length} 題</div>
+              <div className="text-sm font-bold text-stone-600 mt-1">{userName} 作答中</div>
+            </div>
+            <div className={`text-xl md:text-2xl font-bold flex items-center gap-2 px-4 py-2 rounded-xl border-2 ${timeLeft < 60 ? 'bg-red-100 text-red-600 border-red-300 animate-pulse' : 'bg-white text-stone-600 border-stone-200'}`}><Timer className="w-6 h-6" />{formatTime(timeLeft)}</div>
+          </div>
+          <div className="bg-white p-6 md:p-10 rounded-3xl shadow-xl border-t-8 border-green-600 text-center mb-6 md:mb-8">
+            <p className="text-stone-500 mb-2 md:text-lg">請問這個詞的意思是？</p>
+            <h2 className="text-4xl md:text-6xl font-bold text-red-800 mb-4 tracking-wide">{currentQ.tayal}</h2>
+            <div className="w-24 h-2 bg-stone-200 mx-auto rounded-full"></div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 pb-8">
+            {options.map((opt) => (
+              <button key={opt.id} onClick={() => handleAnswer(opt)} className="group relative p-6 md:p-8 bg-white border-4 border-stone-200 rounded-2xl shadow-sm transition-all text-left flex items-center gap-4 touch-manipulation active:scale-[0.98] active:bg-green-50 active:border-green-400">
+                <span className="bg-stone-100 group-active:bg-green-200 w-10 h-10 md:w-12 md:h-12 rounded-full flex items-center justify-center text-lg md:text-xl font-bold text-stone-500 transition-colors">?</span>
+                <span className="text-xl md:text-2xl font-bold text-stone-700 group-active:text-green-900">{opt.chinese}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    };
+
+    const HighLevelGame = ({ userName, onEnd, onBack }) => {
+      const TIME_LIMIT = 300; 
+      const [questions] = useState(() => shuffleArray(SCENARIOS));
+      const [currentIndex, setCurrentIndex] = useState(0);
+      const [userAnswers, setUserAnswers] = useState([]);
+      const [timeLeft, setTimeLeft] = useState(TIME_LIMIT);
+      const currentQ = questions[currentIndex];
+
+      useEffect(() => {
+        const timer = setInterval(() => {
+          setTimeLeft(prev => {
+            if (prev <= 1) {
+              clearInterval(timer);
+              finishGame(userAnswers, true);
+              return 0;
+            }
+            return prev - 1;
+          });
+        }, 1000);
+        return () => clearInterval(timer);
+      }, []);
+
+      const finishGame = (finalAnswers, isTimeout = false) => {
+        const finalScore = finalAnswers.filter(h => h.isCorrect).length * 10;
+        const timeSpent = TIME_LIMIT - (isTimeout ? 0 : timeLeft);
+        onEnd({ type: 'high', score: finalScore, history: finalAnswers, timeSpent, isTimeout });
+      };
+
+      const handleAnswer = (virtueId) => {
+        const isCorrect = virtueId === currentQ.answerId;
+        const record = { question: currentQ, selectedId: virtueId, isCorrect: isCorrect };
+        const newHistory = [...userAnswers, record];
+        setUserAnswers(newHistory);
+        if (currentIndex + 1 < questions.length) {
+          setCurrentIndex(p => p + 1);
+        } else {
+          finishGame(newHistory);
+        }
+      };
+
+      return (
+        <div className="max-w-4xl w-full z-10 relative flex flex-col px-4">
+          <div className="flex justify-between items-center mb-6">
+            <button onClick={onBack} className="text-stone-500 hover:text-red-700 active:scale-95 transition-transform font-bold flex items-center gap-2 px-4 py-2 bg-white/50 rounded-lg touch-manipulation"><Home className="w-6 h-6"/> 放棄</button>
+            <div className="flex flex-col items-center">
+              <div className="text-xl md:text-2xl font-bold bg-white px-6 py-2 rounded-full shadow-md">情境題 {currentIndex + 1} / {questions.length}</div>
+              <div className="text-sm font-bold text-stone-600 mt-1">{userName} 作答中</div>
+            </div>
+            <div className={`text-xl md:text-2xl font-bold flex items-center gap-2 px-4 py-2 rounded-xl border-2 ${timeLeft < 60 ? 'bg-red-100 text-red-600 border-red-300 animate-pulse' : 'bg-white text-stone-600 border-stone-200'}`}><Timer className="w-6 h-6" />{formatTime(timeLeft)}</div>
+          </div>
+          <div className="bg-white p-8 md:p-12 rounded-3xl shadow-xl border-l-8 border-red-700 mb-6 md:mb-8">
+            <div className="flex flex-col md:flex-row items-start gap-4 md:gap-6">
+              <span className="text-5xl md:text-6xl self-center md:self-start">🤔</span>
+              <div className="flex-1">
+                <p className="text-stone-500 mb-3 text-lg md:text-xl">在這個情境下，展現了哪種德目？</p>
+                <h2 className="text-2xl md:text-4xl font-bold text-stone-800 leading-relaxed md:leading-relaxed">「{currentQ.text}」</h2>
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 md:gap-5 pb-8">
+            {VIRTUES.map((v) => (
+              <button key={v.id} onClick={() => handleAnswer(v.id)} className="p-5 md:p-6 bg-white border-2 border-stone-200 rounded-2xl shadow-sm transition-all text-left touch-manipulation active:scale-[0.98] active:bg-red-50 active:border-red-400 min-h-[80px] flex flex-col justify-center">
+                <div className="font-bold text-red-800 text-xl md:text-2xl mb-1">{v.tayal}</div>
+                <div className="text-stone-500 text-base md:text-lg">{v.chinese}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    };
+
+    // --- 設定與連線組件 ---
+    const ConfigModal = ({ onClose, onSave }) => {
+      const [json, setJson] = useState('');
+      
+      return (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-2xl">
+            <h3 className="text-xl font-bold mb-4 text-stone-800">教師設定 - 雲端大腦連線</h3>
+            <p className="text-stone-500 text-sm mb-4">
+              請在此貼上 Firebase 的設定碼 (firebaseConfig JSON)，以啟用跨裝置連線功能。
+            </p>
+            <textarea 
+              className="w-full h-40 p-3 border rounded-lg font-mono text-xs bg-stone-50"
+              placeholder='{ "apiKey": "...", "authDomain": "...", ... }'
+              value={json}
+              onChange={e => setJson(e.target.value)}
+            />
+            <div className="flex justify-end gap-3 mt-4">
+              <button onClick={onClose} className="px-4 py-2 rounded-lg text-stone-500 hover:bg-stone-100">取消</button>
+              <button onClick={() => onSave(json)} className="px-4 py-2 rounded-lg bg-red-700 text-white hover:bg-red-800">儲存並連線</button>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // --- 主程式 ---
+    const AtayalGame = () => {
+      const [gameState, setGameState] = useState('menu'); 
+      const [currentLevel, setCurrentLevel] = useState(null); 
+      const [resultData, setResultData] = useState(null); 
+      const [userName, setUserName] = useState('');
+      const [rankingData, setRankingData] = useState([]);
+      const [isOnline, setIsOnline] = useState(false);
+      const [showConfig, setShowConfig] = useState(false);
+
+      // 連線初始化
+      useEffect(() => {
+        const init = async () => {
+          if (window.FirebaseService) {
+            if (window.FirebaseService.checkConnection()) {
+                setIsOnline(true);
+            } else {
+                // 如果第一次載入尚未連線，嘗試 LocalStorage 中的設定
+                const localConfig = localStorage.getItem('atayal_game_firebase_config');
+                if (localConfig) {
+                    await window.FirebaseService.reInit(localConfig);
+                    if (window.FirebaseService.checkConnection()) setIsOnline(true);
+                }
+            }
+          }
+        };
+        init();
+      }, []);
+
+      const handleConfigSave = async (json) => {
+          const msg = await window.FirebaseService.reInit(json);
+          alert(msg);
+          if (window.FirebaseService.checkConnection()) {
+              setIsOnline(true);
+          }
+          setShowConfig(false);
+      };
+
+      const startGame = (level) => {
+        if (!userName.trim()) {
+          alert('請先輸入名字喔！因為要和其他同學一起排名！');
+          return;
+        }
+        setCurrentLevel(level);
+        setResultData(null);
+        setGameState(level);
+      };
+
+      const endGame = async (data) => {
+        if (isOnline) {
+          // 不管哪個年級都上傳成績
+          await window.FirebaseService.saveScore(data.type, userName, data.score, data.timeSpent);
+          window.FirebaseService.subscribeRanking(data.type, (newRanking) => {
+            setRankingData(newRanking);
+          });
+        } else {
+            setRankingData([{ name: userName, score: data.score, timeSpent: data.timeSpent }]);
+        }
+        setResultData(data);
+        setGameState('result');
+      };
+
+      // 渲染結算畫面
+      const renderResult = () => {
+        if (!resultData) return null;
+        return (
+          <div className="z-10 bg-white p-6 md:p-10 rounded-3xl shadow-xl border-4 border-red-700 text-center max-w-2xl w-full max-h-[90vh] overflow-y-auto mx-auto">
+            <TrophyReal className="w-20 h-20 md:w-28 md:h-28 mx-auto text-yellow-500 mb-6 animate-bounce" />
+            
+            {resultData.isTimeout && (
+               <div className="mb-4 text-red-600 font-bold text-xl animate-pulse">⏰ 時間到！系統自動交卷</div>
+            )}
+
+            <h2 className="text-3xl md:text-5xl font-bold text-red-800 mb-2">Lokah su', {userName}!</h2>
+            <p className="text-xl md:text-2xl text-stone-600 mb-8">測驗完成！</p>
+            
+            {/* 低年級顯示完成時間 */}
+            {resultData.type === 'low' && (
+              <div className="bg-yellow-50 p-6 md:p-8 rounded-2xl mb-8 border-2 border-yellow-200">
+                <p className="text-xl text-stone-500 mb-2">完成時間</p>
+                <p className="text-5xl md:text-6xl font-bold text-yellow-600 font-mono">{formatTime(resultData.timeSpent)}</p>
+              </div>
+            )}
+
+            {/* 中高年級顯示分數與時間 */}
+            {resultData.type !== 'low' && (
+              <div className="grid grid-cols-2 gap-4 mb-8">
+                <div className="bg-yellow-50 p-4 rounded-2xl border-2 border-yellow-200">
+                    <p className="text-stone-500 mb-1">完成時間</p>
+                    <p className="text-3xl font-bold text-yellow-600 font-mono">{formatTime(resultData.timeSpent)}</p>
+                </div>
+                <div className="bg-stone-100 p-4 rounded-2xl border-2 border-stone-200">
+                    <p className="text-stone-500 mb-1">總得分</p>
+                    <p className="text-3xl font-bold text-red-600">{resultData.score}</p>
+                </div>
+              </div>
+            )}
+
+            {/* 即時排行榜 (全體適用) */}
+            <div className="mb-8 bg-stone-50 rounded-2xl border border-stone-200 overflow-hidden">
+                <div className={`text-white p-3 font-bold text-lg flex items-center justify-center gap-2 ${isOnline ? 'bg-red-800' : 'bg-stone-500'}`}>
+                    <Globe className="w-5 h-5" /> 
+                    {isOnline ? '全班即時排行榜' : '本機成績 (離線模式)'}
+                </div>
+                <div className="max-h-48 overflow-y-auto">
+                    <table className="w-full text-left">
+                        <thead className="bg-stone-100 text-stone-500 text-sm">
+                            <tr>
+                                <th className="p-3">排名</th>
+                                <th className="p-3">姓名</th>
+                                {/* 低年級顯示時間，中高年級顯示分數+時間 */}
+                                {resultData.type !== 'low' && <th className="p-3">分數</th>}
+                                <th className="p-3">時間</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rankingData.map((rank, idx) => (
+                                <tr key={idx} className={`border-b border-stone-100 ${rank.name === userName && rank.score === resultData.score && rank.timeSpent === resultData.timeSpent ? 'bg-yellow-100 font-bold' : ''}`}>
+                                    <td className="p-3">
+                                        {idx === 0 && '🥇'}
+                                        {idx === 1 && '🥈'}
+                                        {idx === 2 && '🥉'}
+                                        {idx > 2 && idx + 1}
+                                    </td>
+                                    <td className="p-3">{rank.name}</td>
+                                    {resultData.type !== 'low' && <td className="p-3 text-red-600">{rank.score}</td>}
+                                    <td className="p-3 text-stone-500 font-mono text-sm">{formatTime(rank.timeSpent)}</td>
+                                </tr>
+                            ))}
+                            {rankingData.length === 0 && (
+                              <tr><td colSpan="4" className="p-4 text-center text-stone-400">目前還沒有人交卷喔，你是第一個！</td></tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+                {!isOnline && (
+                    <div className="p-2 text-xs text-stone-400 text-center bg-yellow-50 text-yellow-700">
+                        ⚠️ 請老師設定雲端大腦，才能看到其他同學成績
+                    </div>
+                )}
+            </div>
+
+            {/* 答題檢討 (僅中高年級) */}
+            {(resultData.type === 'mid' || resultData.type === 'high') && resultData.history && (
+              <div className="mb-8 text-left bg-stone-50 rounded-2xl p-4 md:p-6 border border-stone-200">
+                 <h3 className="font-bold text-stone-700 mb-4 text-center text-lg md:text-xl">答題檢討</h3>
+                 <div className="space-y-4">
+                   {resultData.history.map((item, idx) => {
+                     let questionText, correctText, userText;
+                     if (resultData.type === 'mid') {
+                       questionText = item.question.tayal;
+                       correctText = item.question.chinese;
+                       userText = item.selected.chinese;
+                     } else if (resultData.type === 'high') {
+                       questionText = item.question.text;
+                       const correctVirtue = VIRTUES.find(v => v.id === item.question.answerId);
+                       const userVirtue = VIRTUES.find(v => v.id === item.selectedId);
+                       correctText = correctVirtue ? `${correctVirtue.tayal} (${correctVirtue.chinese})` : '未知';
+                       userText = userVirtue ? `${userVirtue.tayal} (${userVirtue.chinese})` : '未作答';
+                     }
+                     return (
+                       <div key={idx} className="flex items-start gap-4 p-4 bg-white rounded-xl shadow-sm">
+                          <div className="mt-1">
+                            {item.isCorrect ? <CheckCircle className="text-green-500 w-6 h-6"/> : <XCircle className="text-red-500 w-6 h-6"/>}
+                          </div>
+                          <div className="flex-1">
+                            <div className="font-bold text-lg md:text-xl text-stone-800 mb-1">{questionText}</div>
+                            <div className="text-base md:text-lg text-stone-500">正確答案：<span className="font-medium text-green-700">{correctText}</span></div>
+                            {!item.isCorrect && (
+                              <div className="text-base md:text-lg text-red-500 mt-1 font-medium">你的選擇：{userText}</div>
+                            )}
+                          </div>
+                       </div>
+                     );
+                   })}
+                 </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-4 md:gap-6">
+              <button 
+                onClick={() => startGame(currentLevel)}
+                className="flex items-center justify-center gap-2 w-full py-4 md:py-6 bg-red-700 text-white rounded-2xl active:bg-red-800 active:scale-[0.98] transition-all font-bold text-lg md:text-xl touch-manipulation"
+              >
+                <RotateCcw className="w-6 h-6 md:w-8 md:h-8" />
+                重新作答
+              </button>
+              <button 
+                onClick={() => setGameState('menu')}
+                className="flex items-center justify-center gap-2 w-full py-4 md:py-6 bg-white border-2 border-stone-300 text-stone-600 rounded-2xl active:bg-stone-100 active:scale-[0.98] transition-all font-bold text-lg md:text-xl touch-manipulation"
+              >
+                <Home className="w-6 h-6 md:w-8 md:h-8" />
+                回首頁
+              </button>
+            </div>
+          </div>
+        );
+      };
+
+      const renderMenu = () => (
+        <div className="z-10 max-w-2xl w-full bg-white/95 backdrop-blur-md p-6 md:p-10 rounded-[2rem] shadow-2xl border-4 border-red-700 mx-4 relative">
+          
+          <button 
+            onClick={() => setShowConfig(true)}
+            className="absolute top-4 right-4 text-stone-300 hover:text-stone-500 transition-colors p-2"
+          >
+            <Settings className="w-6 h-6" />
+          </button>
+
+          <div className="text-center mb-6">
+            <h3 className="text-xl md:text-3xl text-stone-600 font-bold mb-3 tracking-wider">新竹縣尖石國小</h3>
+            <h1 className="text-3xl md:text-5xl font-extrabold text-red-800 mb-3 leading-tight">Klapay sinngusan pqbaqan</h1>
+            <p className="text-lg md:text-2xl text-stone-600 font-medium">泰雅規訓中心德目期末挑戰賽</p>
+            <div className="w-24 md:w-32 h-2 bg-red-700 mt-6 mx-auto pattern-zigzag rounded-full"></div>
+            {isOnline ? (
+              <span className="inline-block mt-2 px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-bold animate-pulse">● 已連線至雲端大腦 (Firebase)</span>
+            ) : (
+              <span className="inline-block mt-2 px-3 py-1 bg-stone-100 text-stone-500 rounded-full text-sm">○ 單機練習模式 (點擊右上角設定連線)</span>
+            )}
+          </div>
+
+          {/* 姓名輸入區 (現在全體適用) */}
+          <div className="mb-8 bg-red-50 p-4 rounded-xl border-2 border-red-100">
+            <label className="block text-red-800 font-bold mb-2 text-lg">參加排行榜請輸入名字：</label>
+            <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <User className="h-6 w-6 text-red-400" />
+                </div>
+                <input 
+                    type="text" 
+                    value={userName}
+                    onChange={(e) => setUserName(e.target.value)}
+                    placeholder="例如：Yumin"
+                    className="w-full pl-10 pr-4 py-4 rounded-xl border-2 border-white focus:border-red-500 focus:ring-2 focus:ring-red-200 outline-none text-xl font-bold transition-all bg-white/80"
+                />
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:gap-6">
+            <button 
+              onClick={() => startGame('low')}
+              className="group relative p-6 md:p-8 bg-yellow-50 border-4 border-yellow-400 rounded-3xl transition-all active:scale-[0.98] active:bg-yellow-100 touch-manipulation shadow-sm"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-2xl md:text-3xl font-bold text-yellow-900 mb-1">低年級 (1-2年級)</h3>
+                  <p className="text-lg md:text-xl text-yellow-800 font-medium">配對連連看 (計時挑戰)</p>
+                </div>
+                <Star className="w-12 h-12 md:w-16 md:h-16 text-yellow-500 group-active:scale-110 transition-transform" />
+              </div>
+            </button>
+
+            <button 
+              onClick={() => startGame('mid')}
+              className="group relative p-6 md:p-8 bg-green-50 border-4 border-green-500 rounded-3xl transition-all active:scale-[0.98] active:bg-green-100 touch-manipulation shadow-sm"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-2xl md:text-3xl font-bold text-green-900 mb-1">中年級 (3-4年級)</h3>
+                  <p className="text-lg md:text-xl text-green-800 font-medium">詞彙測驗 (限時5分鐘)</p>
+                </div>
+                <Award className="w-12 h-12 md:w-16 md:h-16 text-green-600 group-active:scale-110 transition-transform" />
+              </div>
+            </button>
+
+            <button 
+              onClick={() => startGame('high')}
+              className="group relative p-6 md:p-8 bg-red-50 border-4 border-red-600 rounded-3xl transition-all active:scale-[0.98] active:bg-red-100 touch-manipulation shadow-sm"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-2xl md:text-3xl font-bold text-red-900 mb-1">高年級 (5-6年級)</h3>
+                  <p className="text-lg md:text-xl text-red-800 font-medium">情境大考驗 (限時5分鐘)</p>
+                </div>
+                <Shield className="w-12 h-12 md:w-16 md:h-16 text-red-600 group-active:scale-110 transition-transform" />
+              </div>
+            </button>
+          </div>
+          
+          <div className="mt-10 text-center text-base md:text-lg text-stone-500 font-medium">
+            尖石國小 - 賽考利克泰雅語期末複習
+          </div>
+        </div>
+      );
+
+      return (
+        <div className="min-h-screen bg-stone-50 relative overflow-x-hidden overflow-y-auto flex flex-col items-center justify-center p-2 md:p-4">
+          <BackgroundPattern />
+          {showConfig && <ConfigModal onClose={() => setShowConfig(false)} onSave={handleConfigSave} />}
+          {gameState === 'menu' && renderMenu()}
+          {gameState === 'result' && renderResult()}
+          {gameState === 'low' && <LowLevelGame userName={userName} onEnd={endGame} onBack={() => setGameState('menu')} />}
+          {gameState === 'mid' && <MidLevelGame userName={userName} onEnd={endGame} onBack={() => setGameState('menu')} />}
+          {gameState === 'high' && <HighLevelGame userName={userName} onEnd={endGame} onBack={() => setGameState('menu')} />}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<AtayalGame />);
+  </script>
+</body>
+</html>
